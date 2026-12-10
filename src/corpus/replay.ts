@@ -1,7 +1,7 @@
 import type { FileResult, Fold, Location } from "../stream/folds.js";
 import type { Range } from "../stream/sequence.js";
 import { compare, unique } from "./fields.js";
-import { decode, identity, validate, type Citation, type Current, type Entry, type Policy, type Work } from "./records.js";
+import { decode, identity, validate, type Citation, type Current, type Entry, type Objection, type Policy, type Work } from "./records.js";
 
 export type Intake = "chosen" | "mirror" | "competition" | "incomplete" | "unregistered";
 export interface Source {
@@ -24,9 +24,28 @@ export interface Decision {
   detail?: string;
   prior?: Location;
 }
+export type ObjectionState = "suspended" | "lifted" | "superseded" |
+  "unknown_target" | "unauthorized" | "outside_range";
+export interface ObjectionView {
+  id: string;
+  version: number;
+  minute: number;
+  issuer: string;
+  location: Location;
+  cite: string;
+  citeVersion: number;
+  start: number;
+  end: number;
+  lift: number | null;
+  state: ObjectionState;
+  target: Location | null;
+  detail: string;
+}
 export interface Corpus {
   works: Map<string,Current<Work>>;
   citations: Map<string,Current<Citation>>;
+  objections: ObjectionView[];
+  suspended: Set<string>;
   outcomes: Decision[];
   sources: Source[];
   loose: {source:string;faults:FileResult["faults"]}[];
@@ -148,12 +167,51 @@ class Book {
   export() {
     const works = new Map<string,Current<Work>>();
     const citations = new Map<string,Current<Citation>>();
+    const objections = new Map<string,Current<Objection>>();
     for (const {active} of this.active.values()) {
       if (active?.kind==="work") works.set(active.id,active);
       if (active?.kind==="cite") citations.set(active.id,active);
+      if (active?.kind==="objection") objections.set(active.id,active);
     }
-    return { works,citations };
+    return { works,citations,objections };
   }
+}
+
+function disputes(outcomes: Decision[], citations: Map<string,Current<Citation>>,
+  objections: Current<Objection>[], until: number) {
+  const accepted = new Map<string,Location>();
+  for (const row of outcomes) {
+    if ((row.state==="applied" || row.state==="revised") && row.version!==null &&
+      row.reference!==null && row.reference.startsWith("cite/")) {
+      accepted.set(row.reference.slice(5)+"/"+row.version,row.location);
+    }
+  }
+  const views: ObjectionView[] = [];
+  const suspended = new Set<string>();
+  for (const row of objections.sort((a,b)=>compare(a.id,b.id))) {
+    const base = { id:row.id,version:row.version,minute:row.minute,issuer:row.location.issuer,
+      location:row.location,cite:row.cite,citeVersion:row.citeVersion,start:row.start,end:row.end,
+      lift:row.lift };
+    const segment = accepted.get(row.cite+"/"+row.citeVersion) ?? null;
+    let state: ObjectionState;
+    let detail: string;
+    if (!segment) {
+      state="unknown_target"; detail="no accepted segment of this citation version";
+    } else if (segment.issuer!==row.location.issuer) {
+      state="unauthorized"; detail="issuer did not deliver the objected segment";
+    } else if (!(row.start<segment.end && segment.start<row.end)) {
+      state="outside_range"; detail="disputed bytes share no bytes with the accepted segment";
+    } else if (row.lift!==null && row.lift<=until) {
+      state="lifted"; detail="objection lifted before or at this cutoff";
+    } else if (citations.get(row.cite)?.version!==row.citeVersion) {
+      state="superseded"; detail="the citation's accepted version differs";
+    } else {
+      state="suspended"; detail="segment evidence suspended at this cutoff";
+      suspended.add(row.cite);
+    }
+    views.push({...base,state,target:segment,detail});
+  }
+  return { views,suspended };
 }
 
 export function replay(policy: Policy, files: FileResult[], until: number): Corpus {
@@ -161,5 +219,7 @@ export function replay(policy: Policy, files: FileResult[], until: number): Corp
   const {current,invalid} = readAccepted(policy,active);
   const book = new Book(candidates(current));
   const outcomes = [...invalid,...current.map(row=>book.apply(row))];
-  return { ...book.export(),outcomes,sources:dispositions,loose };
+  const {works,citations,objections} = book.export();
+  const {views,suspended} = disputes(outcomes,citations,[...objections.values()],until);
+  return { works,citations,objections:views,suspended,outcomes,sources:dispositions,loose };
 }

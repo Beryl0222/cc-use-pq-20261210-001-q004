@@ -12,13 +12,16 @@ export interface Link {
   to: Current<Work>;
   proof: Current<Citation>;
   mirrors: Current<Citation>[];
+  suspended: Current<Citation>[];
 }
 export interface Excluded {
   id: string;
   from: string;
   to: string;
-  reason: "missing_citing_work" | "missing_cited_work" | "wrong_issuer" | "outside_period";
+  reason: "missing_citing_work" | "missing_cited_work" | "wrong_issuer" | "outside_period" |
+    "evidence_suspended";
   proof: Current<Citation>;
+  segments?: Current<Citation>[];
 }
 
 export interface Graph {
@@ -43,7 +46,8 @@ function sourceOrder(a:Current<Citation>,b:Current<Citation>) {
 export function graph(corpus: Corpus, window: Period): Graph {
   const measured = [...corpus.works.values()].filter(work=>inPeriod(work,window))
     .sort((a,b)=>compare(a.id,b.id));
-  const links = new Map<string,Link>();
+  const pairs = new Map<string,{from:Current<Work>;to:Current<Work>;
+    qualified:Current<Citation>[];held:Current<Citation>[]}>();
   const excluded: Excluded[] = [];
   for (const cite of [...corpus.citations.values()].sort(sourceOrder)) {
     const source = corpus.works.get(cite.from);
@@ -65,14 +69,21 @@ export function graph(corpus: Corpus, window: Period): Graph {
       continue;
     }
     const id = cite.from+"/"+cite.to;
-    const before = links.get(id);
-    if (before) {
-      before.mirrors.push(cite);
-    } else {
-      links.set(id,{id,from:source,to:dest,proof:cite,mirrors:[]});
-    }
+    const entry = pairs.get(id) ?? {from:source,to:dest,qualified:[],held:[]};
+    if (corpus.suspended.has(cite.id)) entry.held.push(cite);
+    else entry.qualified.push(cite);
+    pairs.set(id,entry);
   }
-  return { period:window, measured, links:[...links.values()].sort((a,b)=>compare(a.id,b.id)), excluded };
+  const links: Link[] = [];
+  for (const [id,entry] of pairs) {
+    if (!entry.qualified.length) {
+      excluded.push({...absent(entry.held[0],"evidence_suspended"),segments:entry.held});
+      continue;
+    }
+    links.push({ id,from:entry.from,to:entry.to,proof:entry.qualified[0],
+      mirrors:entry.qualified.slice(1),suspended:entry.held });
+  }
+  return { period:window, measured, links:links.sort((a,b)=>compare(a.id,b.id)), excluded };
 }
 
 export interface Route {

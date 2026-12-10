@@ -7,7 +7,7 @@ import { collaboration } from "./review/collaboration.js";
 import { revisionRegister } from "./review/revisions.js";
 import { balances,cutEdges } from "./review/balance.js";
 import { compareIssues } from "./review/compare.js";
-import { explain,fieldFilter,inspect,preview,trace } from "./review/report.js";
+import { explain,fieldFilter,inspect,objectionsView,preview,trace } from "./review/report.js";
 
 const schema = {
   policy:{type:"string"},
@@ -28,7 +28,7 @@ const schema = {
   depth:{type:"string",default:"4"},
 } as const;
 type Opts=Partial<Record<keyof typeof schema,string>>;
-const commands=["preview","explain","route","field","issue","verify","original","compare","partners","balance","edges","revisions"];
+const commands=["preview","explain","route","field","issue","verify","original","compare","partners","balance","edges","revisions","objections"];
 
 function required(args: Opts,key: keyof Opts) {
   const value=args[key];
@@ -107,6 +107,10 @@ export async function run(args: string[]) {
   }
   if (operation==="revisions") {
     write(revisionRegister(view,values.issuer ?? null));
+    return 0;
+  }
+  if (operation==="objections") {
+    write(objectionsView(view));
     return 0;
   }
   const archive=issue(view,required(values,"name"));

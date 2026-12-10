@@ -57,11 +57,63 @@ export function explain(data: Inspection, id: unknown) {
     active:work ?? null,
     shares:work ? shares(work.affiliations) : [],
     related:data.network.links.filter(link=>link.from.id===workID||link.to.id===workID)
-      .map(row=>({from:row.from.id,to:row.to.id,proof:row.proof.location,mirrors:row.mirrors.map(e=>e.location)})),
+      .map(row=>({from:row.from.id,to:row.to.id,proof:row.proof.location,
+        mirrors:row.mirrors.map(e=>e.location),suspended:row.suspended.map(e=>e.location)})),
     excluded:data.network.excluded.filter(row=>row.from===workID||row.to===workID),
     history:data.corpus.outcomes.filter(row=>row.reference==="work/"+workID),
   };
   return { workID,...view };
+}
+
+export interface SegmentView {
+  cite: string;
+  version: number;
+  state: "accepted" | "suspended";
+  role: "proof" | "mirror" | "held";
+  objections: string[];
+  location: Location;
+}
+
+export interface AffectedLink {
+  id: string;
+  from: string;
+  to: string;
+  counted: boolean;
+  segments: SegmentView[];
+}
+
+export function objectionsView(data: Inspection) {
+  const suspending = new Map<string,string[]>();
+  for (const view of data.corpus.objections) {
+    if (view.state!=="suspended") continue;
+    const rows = suspending.get(view.cite) ?? [];
+    rows.push(view.id);
+    suspending.set(view.cite,rows);
+  }
+  const segment = (cite: {id:string;version:number;location:Location},
+    state: SegmentView["state"],role: SegmentView["role"]): SegmentView => ({
+    cite:cite.id, version:cite.version, state, role,
+    objections:state==="suspended" ? suspending.get(cite.id) ?? [] : [],
+    location:cite.location,
+  });
+  const affected: AffectedLink[] = [];
+  for (const link of data.network.links) {
+    if (!link.suspended.length) continue;
+    affected.push({ id:link.id, from:link.from.id, to:link.to.id, counted:true,
+      segments:[
+        segment(link.proof,"accepted","proof"),
+        ...link.mirrors.map(row=>segment(row,"accepted","mirror")),
+        ...link.suspended.map(row=>segment(row,"suspended","held")),
+      ].sort((a,b)=>compare(a.cite,b.cite)) });
+  }
+  for (const row of data.network.excluded) {
+    if (row.reason!=="evidence_suspended") continue;
+    affected.push({ id:row.from+"/"+row.to, from:row.from, to:row.to, counted:false,
+      segments:(row.segments ?? []).map(cite=>segment(cite,"suspended","held"))
+        .sort((a,b)=>compare(a.cite,b.cite)) });
+  }
+  return { cutoff:data.requested.cutoff, objections:data.corpus.objections,
+    affected:affected.sort((a,b)=>compare(a.id,b.id)) };
 }
 
 export function trace(data: Inspection, root: unknown, countDepth: unknown) {

@@ -87,6 +87,7 @@ export function cutEdges(data: Inspection, centre: string) {
       to:edge.to.id,
       fields:[edge.from.field,edge.to.field],
       proof:edge.proof.location,
+      suspended:edge.suspended.map(row=>row.location),
     }];
   });
   const excluded = data.network.excluded.filter(row=>row.from===centre||row.to===centre).map(row=>({

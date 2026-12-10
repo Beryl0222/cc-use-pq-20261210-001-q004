@@ -1,4 +1,5 @@
 import type { Reading } from "../stream/folds.js";
+import { MAX_FILE } from "../stream/sequence.js";
 import { allowed, array, compare, count, key, label, object, unique } from "./fields.js";
 
 export interface Institution {
@@ -63,7 +64,18 @@ export interface Retire {
   note: string;
 }
 
-export type Entry = Work | Citation | Retire;
+export interface Objection {
+  kind: "objection";
+  id: string;
+  version: number;
+  cite: string;
+  citeVersion: number;
+  start: number;
+  end: number;
+  lift: number | null;
+}
+
+export type Entry = Work | Citation | Retire | Objection;
 export type Current<T extends Entry> = T & { location: Reading["location"]; minute:number };
 export type Type = "work" | "cite";
 
@@ -92,6 +104,16 @@ export function decode(raw: unknown): Entry {
     allowed(row,["kind","target","id","version","note"],"retirement");
     if (row.target!=="work" && row.target!=="cite") throw new Error("retirement requires a recognised target");
     return { kind:row.kind,id,version,target:row.target,note:label(row.note,"retirement note") };
+  }
+  if (row.kind==="objection") {
+    allowed(row,["kind","id","version","cite","citeVersion","start","end","lift"],"objection");
+    const start = count(row.start,"objection start",0,MAX_FILE);
+    return { kind:row.kind,id,version,
+      cite:key(row.cite,"objected citation"),
+      citeVersion:count(row.citeVersion,"objected version",1,99999),
+      start,
+      end:count(row.end,"objection end",start+1,MAX_FILE),
+      lift:row.lift===undefined || row.lift===null ? null : count(row.lift,"lift minute") };
   }
   throw new Error("unrecognized entry kind");
 }
